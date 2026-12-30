@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOTAM Intelligence — Local Interactive Operations Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --coral: #D1634F;
+      --mint: #42D6A0;
+    }
+    body {
+      background-color: #11151d;
+      background-image:
+        radial-gradient(circle at 10% 10%, rgba(209, 99, 79, 0.38) 0%, rgba(209, 99, 79, 0.08) 38%, transparent 65%),
+        radial-gradient(circle at 90% 88%, rgba(66, 214, 160, 0.34) 0%, rgba(66, 214, 160, 0.08) 40%, transparent 68%),
+        linear-gradient(135deg, rgba(209, 99, 79, 0.14) 0%, rgba(17, 21, 29, 0.96) 48%, rgba(66, 214, 160, 0.14) 100%);
+      background-attachment: fixed;
+      color: #f1f5f9;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+    }
+    .glass {
+      background: rgba(15, 20, 29, 0.88);
+      border: 1px solid rgba(66, 214, 160, 0.24);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(10px);
+    }
+    .glass-coral {
+      background: rgba(20, 18, 24, 0.90);
+      border: 1px solid rgba(209, 99, 79, 0.42);
+    }
+    .btn-coral { background: #D1634F; color: #ffffff; }
+    .btn-coral:hover { background: #be5441; }
+    .btn-mint { background: #42D6A0; color: #0b1412; font-weight: 600; }
+    .btn-mint:hover { background: #36be8d; }
+    .accent-coral { color: #D1634F; }
+    .accent-mint { color: #42D6A0; }
+    #map {
+      height: 540px;
+      border-radius: 0.75rem;
+      z-index: 1;
+      background: #0b121c;
+    }
+    .leaflet-container { background: #0b121c !important; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="border-b border-[#D1634F]/40 bg-[#0d121b]/95 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D1634F] to-[#42D6A0] flex items-center justify-center text-slate-950 font-extrabold shadow-lg">NI</div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white">NOTAM Intelligence</h1>
+          <p class="text-xs text-slate-300">Context-Aware Aeronautical Notice &amp; Flight Impact Platform</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="ws-badge" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-[#42D6A0]/40">WS: Connecting...</span>
+        <button onclick="openSettingsModal()" class="px-2.5 py-1.5 rounded-lg bg-[#D1634F]/20 hover:bg-[#D1634F]/35 text-[#ffb4a6] border border-[#D1634F]/60 text-xs font-medium">
+          API &amp; Free Keys
+        </button>
+        <a href="/docs" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-[#42D6A0]/15 hover:bg-[#42D6A0]/30 text-[#42D6A0] border border-[#42D6A0]/50 text-xs font-medium">
+          API Docs
+        </a>
+        <div class="flex items-center gap-1.5 bg-slate-900/90 border border-slate-700 rounded-lg p-1">
+          <select id="preset-select" class="bg-transparent text-xs text-slate-100 px-2 py-1 outline-none">
+            <option value="vidp_vabb_ai202" class="bg-slate-900">AI202: Delhi → Mumbai</option>
+            <option value="vobl_vidp_6e512" class="bg-slate-900">6E512: Bengaluru → Delhi</option>
+            <option value="vecc_vomm_uk840" class="bg-slate-900">UK840: Kolkata → Chennai</option>
+            <option value="vabb_omdb_ek501" class="bg-slate-900">EK501: Mumbai → Dubai</option>
+          </select>
+          <button onclick="bootstrapSelectedPreset()" class="btn-mint px-3 py-1 rounded-md text-xs transition">
+            Load Preset
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <nav class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto pb-2 text-xs font-medium">
+      <button data-tab="overview" onclick="switchTab('overview')" class="tab-btn px-3 py-1.5 rounded-md bg-[#D1634F] text-white">1. Overview</button>
+      <button data-tab="planner" onclick="switchTab('planner')" class="tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800">2. Flight Planner</button>
+      <button data-tab="map" onclick="switchTab('map')" class="tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800">3. Geospatial Map</button>
+      <button data-tab="explorer" onclick="switchTab('explorer')" class="tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800">4. NOTAM Explorer &amp; Custom Data</button>
+      <button data-tab="intelligence" onclick="switchTab('intelligence')" class="tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800">5. Intelligence Centre</button>
+      <button data-tab="monitoring" onclick="switchTab('monitoring')" class="tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800">6. Monitoring Centre</button>
+    </nav>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1 space-y-6">
+    <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg bg-[#111824] border border-[#42D6A0] text-sm text-white shadow-2xl"></div>
+
+    <!-- Modal: NOTAM Details & History -->
+    <div id="notam-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div class="glass rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+        <div class="flex items-center justify-between">
+          <h3 id="modal-title" class="text-base font-semibold text-white">NOTAM Details</h3>
+          <button onclick="closeNotamModal()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">Close</button>
+        </div>
+        <div id="modal-body" class="space-y-3 text-xs"></div>
+      </div>
+    </div>
+
+    <!-- Modal: Free API & Provider Settings -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div class="glass rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-white">Free APIs &amp; Provider Configuration</h3>
+          <button onclick="closeSettingsModal()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Close</button>
+        </div>
+        <div class="p-3 rounded-lg bg-[#42D6A0]/10 border border-[#42D6A0]/40 space-y-1 text-slate-200">
+          <div class="font-semibold accent-mint">100% Free Ways to Power Every Part of This App ($0 / No Credit Card):</div>
+          <ul class="list-disc pl-4 space-y-1 text-slate-300">
+            <li><strong>Interactive Map:</strong> Built-in Offline Vector Map + OpenStreetMap (`tile.openstreetmap.org`) require <strong>zero API key</strong>. Optional free dark/custom tiles: <span class="text-white">cloud.maptiler.com</span> (100k free/mo).</li>
+            <li><strong>AI Plain-English Explanations:</strong> Works offline with grounded templates by default, OR get a <strong>free Google Gemini API key</strong> at <span class="text-white">aistudio.google.com/apikey</span> (free tier, no card) and paste it below.</li>
+            <li><strong>Real Live NOTAM Feeds:</strong> Free registration at AAI CADAS (<span class="text-white">amhs.aai.aero</span>) or FAA NMS (<span class="text-white">nms.aim.faa.gov</span>).</li>
+          </ul>
+        </div>
+
+        <div class="grid gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">AI Explanation Provider</label>
+            <select id="set-llm-provider" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white">
+              <option value="template">Offline Grounded Template (Free, Default)</option>
+              <option value="gemini">Google Gemini API (Free tier via AI Studio)</option>
+              <option value="openai">OpenAI API</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Google Gemini API Key (optional — paste free key from aistudio.google.com)</label>
+            <input id="set-gemini-key" type="password" placeholder="AIza... (leave blank to keep existing)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+            <span id="set-gemini-status" class="text-[11px] text-slate-400"></span>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">OpenAI API Key (optional)</label>
+            <input id="set-openai-key" type="password" placeholder="sk-... (leave blank to keep existing)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+            <span id="set-openai-status" class="text-[11px] text-slate-400"></span>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Custom Map Tile URL (optional — e.g. MapTiler URL with {z}/{x}/{y})</label>
+            <input id="set-map-url" placeholder="https://api.maptiler.com/maps/dataviz-dark/256/{z}/{x}/{y}.png?key=YOUR_FREE_KEY" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button onclick="saveSettings()" class="btn-mint px-4 py-2 rounded-lg text-xs">Save to Local .env</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 1: OVERVIEW DASHBOARD -->
+    <section id="tab-overview" class="tab-panel space-y-6">
+      <!-- Preset Gallery -->
+      <div class="glass rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Operational Corridor Presets</h2>
+            <p class="text-xs text-slate-400">Click any preset to load realistic route NOTAMs, run 3D+Time analysis, detect duplicates &amp; conflicts.</p>
+          </div>
+          <span class="text-[11px] px-2.5 py-1 rounded-full bg-[#D1634F]/20 text-[#ffb4a6] border border-[#D1634F]/40">4 Built-in Scenarios Ready</span>
+        </div>
+        <div id="preset-cards" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs"></div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div class="glass rounded-xl p-4 border-l-4 border-l-[#42D6A0]"><div class="text-xs text-slate-400">Total NOTAMs</div><div id="kpi-total" class="text-2xl font-bold text-white mt-1">0</div></div>
+        <div class="glass rounded-xl p-4 border-l-4 border-l-[#42D6A0]"><div class="text-xs text-slate-400">Relevant to Flight</div><div id="kpi-relevant" class="text-2xl font-bold accent-mint mt-1">0</div></div>
+        <div class="glass-coral rounded-xl p-4 border-l-4 border-l-[#D1634F]"><div class="text-xs text-slate-300">Critical / High</div><div id="kpi-critical" class="text-2xl font-bold accent-coral mt-1">0 / 0</div></div>
+        <div class="glass-coral rounded-xl p-4 border-l-4 border-l-[#D1634F]"><div class="text-xs text-slate-300">Potential Conflicts</div><div id="kpi-conflicts" class="text-2xl font-bold text-amber-300 mt-1">0</div></div>
+        <div class="glass rounded-xl p-4 border-l-4 border-l-[#42D6A0]"><div class="text-xs text-slate-400">Unread Alerts</div><div id="kpi-alerts" class="text-2xl font-bold accent-mint mt-1">0</div></div>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="glass rounded-xl p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-white">Active Flight Briefing Summary</h2>
+            <select id="active-flight-select" onchange="onSelectFlight(this.value)" class="bg-slate-900 border border-[#42D6A0]/40 rounded-md px-2 py-1 text-xs text-slate-100"></select>
+          </div>
+          <div id="overview-impacts" class="space-y-2 max-h-80 overflow-y-auto text-xs text-slate-300">
+            <p class="text-slate-400">Choose a preset above or create your own custom flight in the Flight Planner.</p>
+          </div>
+        </div>
+
+        <div class="glass rounded-xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">330-NOTAM Evaluation Benchmark</h2>
+            <button onclick="runEvaluation()" class="btn-coral px-3 py-1 rounded text-xs font-medium">Run Benchmark</button>
+          </div>
+          <div id="eval-metrics" class="text-xs text-slate-300 space-y-2">
+            <p class="text-slate-400">Evaluate field extraction, category classification, deduplication F1, and conflict precision/recall across 330 synthetic notices.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: FLIGHT PLANNER -->
+    <section id="tab-planner" class="tab-panel hidden space-y-6">
+      <div class="grid lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 glass rounded-xl p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-semibold text-white">Custom Flight Plan &amp; Route Analyser</h2>
+              <p class="text-xs text-slate-400">Enter custom flight parameters within the acceptable ranges shown below.</p>
+            </div>
+            <div class="flex gap-1.5 text-[11px]">
+              <button onclick="fillFlightPreset('VIDP','VABB','VIDP SAM DOKET BPL BISET OPABA VABB','AI202',35000)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[#42D6A0]">VIDP→VABB</button>
+              <button onclick="fillFlightPreset('VOBL','VIDP','VOBL BIA GULB NNP BPL DOKET DPN VIDP','6E512',36000)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[#42D6A0]">VOBL→VIDP</button>
+              <button onclick="fillFlightPreset('VABB','OMDB','VABB BBB APABO PARAR OMDB','EK501',38000)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[#42D6A0]">VABB→OMDB</button>
+            </div>
+          </div>
+
+          <div class="grid sm:grid-cols-2 gap-4 text-xs">
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Flight Number *</label><span class="text-[10px] accent-mint">2–12 chars (A–Z, 0–9)</span></div>
+              <input id="fp-num" value="AI202" maxlength="12" class="w-full bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Cruise Altitude (ft) *</label><span class="text-[10px] accent-mint">Range: 1,000 – 60,000 ft</span></div>
+              <input id="fp-alt" type="number" min="1000" max="60000" step="500" value="35000" class="w-full bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Departure ICAO *</label><span class="text-[10px] accent-mint">3–8 chars (e.g. VIDP)</span></div>
+              <input id="fp-dep" value="VIDP" maxlength="8" class="w-full uppercase bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Destination ICAO *</label><span class="text-[10px] accent-mint">3–8 chars, ≠ Dep (e.g. VABB)</span></div>
+              <input id="fp-dest" value="VABB" maxlength="8" class="w-full uppercase bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Alternate ICAO</label><span class="text-[10px] text-slate-400">Optional (e.g. VAAH)</span></div>
+              <input id="fp-alt-icao" value="VAAH" maxlength="8" class="w-full uppercase bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Departure Time (UTC ISO) *</label><span class="text-[10px] accent-coral">Must precede Arrival</span></div>
+              <input id="fp-deptime" value="2026-11-30T06:00:00Z" class="w-full bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Arrival Time (UTC ISO) *</label><span class="text-[10px] accent-coral">UTC, &gt; Departure</span></div>
+              <input id="fp-arrtime" value="2026-11-30T08:15:00Z" class="w-full bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+            </div>
+          </div>
+
+          <div class="text-xs">
+            <div class="flex justify-between mb-1"><label class="text-slate-200 font-medium">Route Waypoints *</label><span class="text-[10px] accent-mint">Min 2 known/custom codes, space or comma separated</span></div>
+            <input id="fp-route" value="VIDP SAM DOKET BPL BISET OPABA VABB" class="w-full uppercase bg-slate-900 border border-slate-700 focus:border-[#42D6A0] rounded-lg px-3 py-2 text-white outline-none" />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <button onclick="createAndAnalyseFlight()" class="btn-mint px-5 py-2.5 rounded-lg text-xs">Analyse Flight Route &amp; NOTAM Impact</button>
+            <span id="fp-validation-msg" class="text-xs text-[#ffb4a6]"></span>
+          </div>
+        </div>
+
+        <!-- Custom Waypoint / Airport Builder -->
+        <div class="glass-coral rounded-xl p-5 space-y-3 text-xs">
+          <h3 class="text-sm font-semibold text-white">Add Custom Airport / Waypoint</h3>
+          <p class="text-slate-300">Need an airport or fix not built in yet? Add its coordinates here so the route engine can use it immediately.</p>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="text-[11px] text-slate-300">Code (2–10 chars)</label><input id="nav-code" placeholder="MYFIX" maxlength="10" class="w-full uppercase bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+            <div><label class="text-[11px] text-slate-300">Type</label><select id="nav-kind" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-white"><option>WAYPOINT</option><option>AIRPORT</option><option>NAVAID</option></select></div>
+            <div class="col-span-2"><label class="text-[11px] text-slate-300">Name</label><input id="nav-name" placeholder="Custom Fix Name" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+            <div><label class="text-[11px] text-slate-300">Lat (-90 to +90)</label><input id="nav-lat" type="number" step="0.0001" min="-90" max="90" placeholder="24.15" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+            <div><label class="text-[11px] text-slate-300">Lon (-180 to +180)</label><input id="nav-lon" type="number" step="0.0001" min="-180" max="180" placeholder="75.25" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+            <div class="col-span-2"><label class="text-[11px] text-slate-300">Elevation ft (-1500 to 18000)</label><input id="nav-elev" type="number" min="-1500" max="18000" value="0" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+          </div>
+          <button onclick="addCustomNavPoint()" class="btn-coral w-full py-2 rounded-lg text-xs font-semibold">Save Custom Waypoint</button>
+          <div class="pt-2 border-t border-slate-800">
+            <div class="text-[11px] text-slate-400 mb-1">Available Codes (click to append to route):</div>
+            <div id="nav-chips" class="flex flex-wrap gap-1 max-h-32 overflow-y-auto"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="planner-result" class="glass rounded-xl p-5 hidden space-y-3 text-xs"></div>
+    </section>
+
+    <!-- PAGE 3: GEOSPATIAL INTELLIGENCE -->
+    <section id="tab-map" class="tab-panel hidden space-y-4">
+      <div class="glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">Geospatial Route &amp; NOTAM Restriction Map</h2>
+          <p class="text-xs text-slate-300">Built-in interactive vector basemap works with <strong class="accent-mint">zero API keys</strong> — pan, zoom, and click any route fix or NOTAM zone.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <select id="map-basemap-select" onchange="switchBasemap(this.value)" class="bg-slate-900 border border-[#42D6A0]/50 rounded-lg px-2.5 py-1.5 text-white">
+            <option value="vector">Built-in Vector Map (Zero API Key)</option>
+            <option value="osm">OpenStreetMap Free Tiles (No Key)</option>
+            <option value="esri">Esri World Satellite (Free, No Key)</option>
+            <option value="custom">Custom Tile URL (from API Settings)</option>
+          </select>
+          <button onclick="refreshMap()" class="btn-mint px-3 py-1.5 rounded-lg text-xs">Refresh Map</button>
+        </div>
+      </div>
+      <div id="map" class="border border-[#42D6A0]/40"></div>
+    </section>
+
+    <!-- PAGE 4: NOTAM EXPLORER & CUSTOM DATA -->
+    <section id="tab-explorer" class="tab-panel hidden space-y-6">
+      <div class="grid lg:grid-cols-2 gap-6">
+        <div class="glass rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-white">Insert Custom NOTAM Data</h2>
+            <div class="flex gap-1 text-[11px]">
+              <button id="mode-btn-form" onclick="setNotamInputMode('form')" class="px-2.5 py-1 rounded bg-[#42D6A0] text-slate-950 font-semibold">Custom Builder</button>
+              <button id="mode-btn-raw" onclick="setNotamInputMode('raw')" class="px-2.5 py-1 rounded bg-slate-800 text-slate-300">Raw ICAO / File</button>
+              <button onclick="ingestFeed()" class="px-2.5 py-1 rounded bg-[#D1634F] text-white">Ingest AAI Feed</button>
+            </div>
+          </div>
+
+          <!-- Mode 1: Structured Custom NOTAM Builder -->
+          <div id="notam-mode-form" class="space-y-3 text-xs">
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="text-slate-300">NOTAM Number *</label><input id="cn-num" value="C9001/26" class="w-full uppercase bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Airport / FIR ICAO *</label><input id="cn-loc" value="VIDP" maxlength="8" class="w-full uppercase bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div>
+                <label class="text-slate-300">Category *</label>
+                <select id="cn-cat" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                  <option>RUNWAY_CLOSURE</option><option>RUNWAY_RESTRICTION</option><option>TAXIWAY_CLOSURE</option>
+                  <option>AIRSPACE_RESTRICTION</option><option>NAVIGATION_AID_UNSERVICEABLE</option>
+                  <option>COMMUNICATION_OUTAGE</option><option>LIGHTING_UNSERVICEABLE</option>
+                  <option>TEMPORARY_OBSTACLE</option><option>AIRPORT_CLOSURE</option><option>OTHER</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-slate-300">Operational State *</label>
+                <select id="cn-state" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white">
+                  <option>CLOSED</option><option>RESTRICTED</option><option>UNSERVICEABLE</option>
+                  <option>ACTIVE</option><option>OPEN</option><option>WIP</option><option>DEACTIVATED</option>
+                </select>
+              </div>
+              <div><label class="text-slate-300">Facility (e.g. RUNWAY_09_27)</label><input id="cn-fac" value="RUNWAY_09_27" class="w-full uppercase bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Radius NM (0.5 – 500)</label><input id="cn-rad" type="number" step="0.5" min="0.5" max="500" value="5" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Lower Alt ft (0 – 99900)</label><input id="cn-low" type="number" min="0" max="99900" placeholder="Optional" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Upper Alt ft (0 – 99900)</label><input id="cn-high" type="number" min="0" max="99900" placeholder="Optional" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Start UTC *</label><input id="cn-start" value="2026-11-30T05:00:00Z" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">End UTC</label><input id="cn-end" value="2026-11-30T14:00:00Z" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Center Lat (-90..90, opt)</label><input id="cn-lat" type="number" step="0.001" min="-90" max="90" placeholder="Auto from ICAO" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+              <div><label class="text-slate-300">Center Lon (-180..180, opt)</label><input id="cn-lon" type="number" step="0.001" min="-180" max="180" placeholder="Auto from ICAO" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white" /></div>
+            </div>
+            <div>
+              <label class="text-slate-300">Description (E-field) *</label>
+              <textarea id="cn-desc" rows="2" class="w-full bg-slate-900 border border-slate-700 rounded p-2 text-white">RWY 09/27 CLSD DUE TO EMERGENCY LIGHTING REPAIR.</textarea>
+            </div>
+            <button onclick="saveCustomNotam()" class="btn-mint px-4 py-2 rounded-lg text-xs">Insert Custom NOTAM &amp; Trigger Alerts</button>
+          </div>
+
+          <!-- Mode 2: Raw ICAO Text & File Upload -->
+          <div id="notam-mode-raw" class="hidden space-y-3">
+            <textarea id="raw-notam-input" rows="5" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs font-mono text-slate-200">A2050/26 NOTAMN
+Q) VIDF/QMRLC/IV/NBO/A /000/999/2834N07706E005
+A) VIDP B) 2611300400 C) 2611301100
+E) RWY 09/27 CLSD DUE TO WIP.</textarea>
+            <div class="flex flex-wrap gap-2 items-center">
+              <button onclick="parsePreview()" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-white">Parse Preview</button>
+              <button onclick="uploadRawNotam()" class="btn-mint px-3 py-1.5 rounded-lg text-xs">Save &amp; Ingest</button>
+              <input id="file-upload" type="file" accept=".txt,.json" onchange="uploadFile(this)" class="text-xs text-slate-300" />
+            </div>
+            <pre id="parse-preview-out" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-3 text-[11px] text-[#42D6A0] overflow-x-auto max-h-56"></pre>
+          </div>
+        </div>
+
+        <div class="glass rounded-xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-white">NOTAM Repository (Click any card for raw &amp; history)</h2>
+            <div class="flex gap-2">
+              <select id="notam-status-filter" onchange="loadNotams()" class="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-200">
+                <option value="">All Status</option>
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="SUPERSEDED">SUPERSEDED</option>
+                <option value="CANCELLED">CANCELLED</option>
+              </select>
+              <input id="notam-search" oninput="loadNotams()" placeholder="Search ICAO, ID, text..." class="bg-slate-900 border border-slate-700 rounded-md px-2.5 py-1 text-xs text-white" />
+            </div>
+          </div>
+          <div id="notam-list" class="space-y-2 max-h-96 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 5: INTELLIGENCE CENTRE -->
+    <section id="tab-intelligence" class="tab-panel hidden space-y-6">
+      <div class="flex flex-wrap gap-3">
+        <button onclick="runDedup()" class="btn-mint px-4 py-2 rounded-lg text-xs">Run Semantic Deduplication</button>
+        <button onclick="runConflicts()" class="btn-coral px-4 py-2 rounded-lg text-xs font-semibold">Run Conflict Detection</button>
+      </div>
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="glass rounded-xl p-5 space-y-3">
+          <h2 class="text-sm font-semibold text-white">Duplicates &amp; Lifecycle Relationships</h2>
+          <div id="dedup-list" class="space-y-2 max-h-96 overflow-y-auto text-xs"></div>
+        </div>
+        <div class="glass-coral rounded-xl p-5 space-y-3">
+          <h2 class="text-sm font-semibold text-white">Cross-NOTAM Operational Conflicts</h2>
+          <div id="conflict-list" class="space-y-2 max-h-96 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 6: MONITORING CENTRE -->
+    <section id="tab-monitoring" class="tab-panel hidden space-y-6">
+      <div class="glass rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Continuous Flight Monitoring</h2>
+          <p class="text-xs text-slate-300">Automatically detects new, replaced, or cancelled NOTAMs and recalculates impact for monitored flights.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="toggleMonitor(true)" class="btn-mint px-3 py-1.5 rounded-lg text-xs">Start Monitoring</button>
+          <button onclick="toggleMonitor(false)" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-white">Stop</button>
+          <button onclick="simulateNewNotam()" class="btn-coral px-3 py-1.5 rounded-lg text-xs font-semibold">Simulate New Airspace NOTAM</button>
+        </div>
+      </div>
+      <div class="glass rounded-xl p-5 space-y-3">
+        <h3 class="text-sm font-semibold text-white">Live Operational Alerts</h3>
+        <div id="alerts-list" class="space-y-2 max-h-96 overflow-y-auto text-xs"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-[#42D6A0]/25 py-3 text-center text-[11px] text-slate-400">
+    NOTAM Intelligence Local Operations Platform · #D1634F &amp; #42D6A0 Edition · Research &amp; Decision-Support Prototype
+  </footer>
+
+  <script>
+    const API = '/api/v1';
+    let currentFlightId = null;
+    let mapInstance = null;
+    let baseLayer = null;
+    let mapLayerGroup = null;
+    let currentBasemapMode = 'vector';
+    let customTileUrl = '';
+
+    // Built-in simplified world & India/Asia/Middle East/Europe vector polygons (Zero API Key!)
+    const VECTOR_LANDMASSES = {
+      type: 'FeatureCollection',
+      features: [
+        // Indian Subcontinent + South Asia
+        { type: 'Feature', properties: { name: 'India & South Asia' }, geometry: { type: 'Polygon', coordinates: [[[68.1,23.6],[69.8,24.8],[71.0,27.0],[74.0,30.5],[74.8,32.8],[77.8,35.4],[79.5,31.0],[81.0,29.5],[85.0,27.5],[88.2,27.2],[92.0,28.0],[96.5,28.2],[95.0,24.0],[92.5,21.5],[89.0,21.7],[87.0,21.5],[84.5,19.2],[81.5,16.5],[80.2,13.0],[79.2,10.2],[77.5,8.0],[76.2,10.0],[74.8,12.8],[73.5,15.5],[72.8,19.0],[72.6,21.2],[70.0,20.8],[68.6,22.2],[68.1,23.6]]] } },
+        // Arabian Peninsula & Middle East
+        { type: 'Feature', properties: { name: 'Middle East' }, geometry: { type: 'Polygon', coordinates: [[[34.8,29.5],[36.0,33.5],[42.0,37.0],[48.0,30.0],[50.5,26.2],[54.5,24.3],[56.4,25.8],[59.8,22.5],[55.0,17.0],[45.0,12.6],[43.3,12.7],[39.0,21.5],[34.8,29.5]]] } },
+        // Iran / Pakistan / Central Asia belt
+        { type: 'Feature', properties: { name: 'West Asia' }, geometry: { type: 'Polygon', coordinates: [[[44.0,39.5],[54.0,37.0],[61.0,36.5],[68.0,37.5],[74.8,36.8],[74.8,32.8],[71.0,27.0],[68.1,23.6],[61.5,25.1],[57.0,25.8],[50.5,29.8],[44.0,39.5]]] } },
+        // SE Asia / China coast
+        { type: 'Feature', properties: { name: 'Southeast & East Asia' }, geometry: { type: 'Polygon', coordinates: [[[92.5,21.5],[97.5,25.0],[105.0,23.0],[109.0,20.0],[108.5,12.0],[104.0,8.5],[103.8,1.3],[100.0,5.5],[98.0,10.0],[96.5,16.5],[92.5,21.5]]] } },
+        // Europe proxy
+        { type: 'Feature', properties: { name: 'Europe' }, geometry: { type: 'Polygon', coordinates: [[[-9.0,37.0],[-9.0,43.0],[-4.5,48.5],[1.5,51.0],[-5.5,50.0],[-5.0,58.5],[2.0,51.5],[10.0,55.0],[20.0,55.0],[28.0,41.0],[23.0,37.0],[15.0,38.0],[5.0,43.3],[-9.0,37.0]]] } },
+        // North/East Africa
+        { type: 'Feature', properties: { name: 'Africa' }, geometry: { type: 'Polygon', coordinates: [[[-17.0,15.0],[-6.0,35.8],[10.0,37.0],[32.5,31.2],[43.0,12.0],[51.2,11.8],[40.0,-4.0],[35.0,-22.0],[20.0,-34.8],[12.0,-15.0],[9.0,4.0],[-17.0,15.0]]] } },
+        // Sri Lanka
+        { type: 'Feature', properties: { name: 'Sri Lanka' }, geometry: { type: 'Polygon', coordinates: [[[79.8,9.6],[81.8,7.6],[80.5,6.0],[79.7,7.5],[79.8,9.6]]] } }
+      ]
+    };
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 4000);
+    }
+
+    function priorityBadge(p) {
+      const colors = {
+        CRITICAL: 'bg-[#D1634F]/25 text-[#ffb4a6] border-[#D1634F]',
+        HIGH: 'bg-orange-500/20 text-orange-300 border-orange-500/50',
+        MODERATE: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
+        LOW: 'bg-[#42D6A0]/15 text-[#42D6A0] border-[#42D6A0]/40',
+      };
+      return `<span class="px-2 py-0.5 rounded border text-[10px] font-semibold ${colors[p] || colors.LOW}">${p}</span>`;
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById('tab-' + tab).classList.remove('hidden');
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.className = b.dataset.tab === tab
+          ? 'tab-btn px-3 py-1.5 rounded-md bg-[#D1634F] text-white'
+          : 'tab-btn px-3 py-1.5 rounded-md text-slate-300 hover:bg-slate-800';
+      });
+      if (tab === 'map') setTimeout(refreshMap, 120);
+      if (tab === 'explorer') loadNotams();
+      if (tab === 'monitoring') loadAlerts();
+      if (tab === 'planner') loadNavChips();
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const res = await fetch(API + path, opts);
+      if (!res.ok) {
+        const err = await res.text();
+        toast('Error: ' + err);
+        throw new Error(err);
+      }
+      return res.json();
+    }
+
+    async function loadPresets() {
+      const presets = await apiFetch('/demo/presets');
+      document.getElementById('preset-cards').innerHTML = presets.map(p => `
+        <div onclick="bootstrapPreset('${p.id}')" class="cursor-pointer p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-[#42D6A0]/30 hover:border-[#42D6A0] transition space-y-1">
+          <div class="flex items-center justify-between">
+            <strong class="text-white">${p.flight_number}</strong>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#D1634F]/20 text-[#ffb4a6]">${p.departure} → ${p.destination}</span>
+          </div>
+          <p class="text-[11px] text-slate-300 line-clamp-2">${p.description}</p>
+        </div>
+      `).join('');
+    }
+
+    async function refreshAll() {
+      const [health, flights, settings] = await Promise.all([
+        apiFetch('/health'),
+        apiFetch('/flights'),
+        apiFetch('/settings'),
+      ]);
+      customTileUrl = settings.map_tile_url || '';
+      document.getElementById('kpi-total').textContent = health.counts.notams;
+      document.getElementById('kpi-alerts').textContent = health.counts.unread_alerts;
+
+      const sel = document.getElementById('active-flight-select');
+      sel.innerHTML = flights.map(f => `<option value="${f.id}">${f.flight_number} (${f.departure_icao} → ${f.destination_icao})</option>`).join('');
+      if (flights.length > 0) {
+        if (!currentFlightId || !flights.some(f => f.id === currentFlightId)) {
+          currentFlightId = flights[0].id;
+        }
+        sel.value = currentFlightId;
+        await loadFlightOverview(currentFlightId);
+      }
+      await loadNotams();
+      await loadAlerts();
+      await loadNavChips();
+    }
+
+    async function onSelectFlight(fid) {
+      currentFlightId = fid;
+      await loadFlightOverview(fid);
+    }
+
+    async function loadFlightOverview(fid) {
+      const risk = await apiFetch(`/flights/${fid}/risk`);
+      const s = risk.summary;
+      const rel = (s.CRITICAL || 0) + (s.HIGH || 0) + (s.MODERATE || 0) + (s.LOW || 0);
+      document.getElementById('kpi-relevant').textContent = rel;
+      document.getElementById('kpi-critical').textContent = `${s.CRITICAL || 0} / ${s.HIGH || 0}`;
+
+      const box = document.getElementById('overview-impacts');
+      if (!risk.top_risks.length) {
+        box.innerHTML = '<p class="text-slate-400">No overlapping active NOTAMs found for this flight.</p>';
+        return;
+      }
+      box.innerHTML = risk.top_risks.map(r => `
+        <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-white">${r.notam_number} · ${r.location_code} (${r.category})</span>
+            ${priorityBadge(r.priority)}
+          </div>
+          <p class="text-slate-300">${r.explanation}</p>
+        </div>
+      `).join('');
+    }
+
+    function bootstrapSelectedPreset() {
+      const pid = document.getElementById('preset-select').value;
+      bootstrapPreset(pid);
+    }
+
+    async function bootstrapPreset(presetId) {
+      document.getElementById('preset-select').value = presetId;
+      toast(`Loading preset ${presetId}...`);
+      const res = await apiFetch(`/demo/bootstrap?preset_id=${encodeURIComponent(presetId)}`, { method: 'POST' });
+      currentFlightId = res.flight.id;
+      document.getElementById('kpi-conflicts').textContent = res.analysis_summary.potential_conflicts;
+      await refreshAll();
+      await runDedup();
+      await runConflicts();
+      toast(`Loaded ${res.notams_loaded} NOTAMs and analysed ${res.flight.flight_number}`);
+    }
+
+    function fillFlightPreset(dep, dest, route, num, alt) {
+      document.getElementById('fp-dep').value = dep;
+      document.getElementById('fp-dest').value = dest;
+      document.getElementById('fp-route').value = route;
+      document.getElementById('fp-num').value = num;
+      document.getElementById('fp-alt').value = alt;
+    }
+
+    async function loadNavChips() {
+      const navs = await apiFetch('/navpoints');
+      document.getElementById('nav-chips').innerHTML = navs.map(n => `
+        <button type="button" onclick="appendWaypoint('${n.code}')" title="${n.name} (${n.lat}, ${n.lon})" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-[#42D6A0]/25 border border-slate-700 text-[10px] text-slate-200">${n.code}</button>
+      `).join('');
+    }
+
+    function appendWaypoint(code) {
+      const el = document.getElementById('fp-route');
+      const parts = el.value.trim().split(/[\s,]+/).filter(Boolean);
+      if (!parts.includes(code)) parts.push(code);
+      el.value = parts.join(' ');
+    }
+
+    async function addCustomNavPoint() {
+      const payload = {
+        code: document.getElementById('nav-code').value.trim().toUpperCase(),
+        name: document.getElementById('nav-name').value.trim(),
+        lat: Number(document.getElementById('nav-lat').value),
+        lon: Number(document.getElementById('nav-lon').value),
+        elevation_ft: Number(document.getElementById('nav-elev').value || 0),
+        kind: document.getElementById('nav-kind').value,
+      };
+      if (!payload.code || !payload.name || Number.isNaN(payload.lat) || Number.isNaN(payload.lon)) {
+        return toast('Please fill valid Code, Name, Lat (-90..90), and Lon (-180..180).');
+      }
+      const saved = await apiFetch('/navpoints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      toast(`Custom ${saved.kind} ${saved.code} saved!`);
+      await loadNavChips();
+    }
+
+    async function createAndAnalyseFlight() {
+      const msgEl = document.getElementById('fp-validation-msg');
+      msgEl.textContent = '';
+
+      const fnum = document.getElementById('fp-num').value.trim().toUpperCase();
+      const dep = document.getElementById('fp-dep').value.trim().toUpperCase();
+      const dest = document.getElementById('fp-dest').value.trim().toUpperCase();
+      const altIcao = document.getElementById('fp-alt-icao').value.trim().toUpperCase() || null;
+      const alt = Number(document.getElementById('fp-alt').value);
+      const depTime = document.getElementById('fp-deptime').value.trim();
+      const arrTime = document.getElementById('fp-arrtime').value.trim();
+      const route = document.getElementById('fp-route').value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
+
+      if (!/^[A-Z0-9\-]{2,12}$/.test(fnum)) { msgEl.textContent = 'Flight number must be 2–12 alphanumeric characters.'; return; }
+      if (alt < 1000 || alt > 60000 || Number.isNaN(alt)) { msgEl.textContent = 'Cruise altitude must be between 1,000 and 60,000 ft.'; return; }
+      if (dep.length < 3 || dest.length < 3) { msgEl.textContent = 'Departure and Destination ICAO must be 3–8 letters.'; return; }
+      if (new Date(arrTime) <= new Date(depTime)) { msgEl.textContent = 'Arrival time must be after Departure time.'; return; }
+      if (route.length < 2) { msgEl.textContent = 'Enter at least 2 route waypoints.'; return; }
+
+      const flight = await apiFetch('/flights', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          flight_number: fnum,
+          departure: dep,
+          destination: dest,
+          alternate: altIcao,
+          departure_time: depTime,
+          arrival_time: arrTime,
+          cruise_altitude_ft: alt,
+          route,
+        }),
+      });
+      currentFlightId = flight.id;
+      const analysis = await apiFetch(`/flights/${flight.id}/analyse`, { method: 'POST' });
+      document.getElementById('kpi-conflicts').textContent = analysis.potential_conflicts;
+      const out = document.getElementById('planner-result');
+      out.classList.remove('hidden');
+      out.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-white">Analysis Complete: ${analysis.flight_number}</span>
+          <span class="accent-mint">${analysis.relevant_notams} relevant of ${analysis.total_notams} total NOTAMs</span>
+        </div>
+        ${analysis.results.map(r => `<div class="p-2.5 rounded bg-slate-900 border border-slate-800">${priorityBadge(r.priority)} <strong class="text-white ml-1">${r.notam_number}</strong> — ${r.explanation}</div>`).join('')}
+      `;
+      await refreshAll();
+      toast(`Flight ${flight.flight_number} analysed!`);
+    }
+
+    function buildOfflineVectorLayer() {
+      const group = L.layerGroup();
+      // Lat/Lon graticule lines every 10 degrees
+      for (let lat = -60; lat <= 70; lat += 10) {
+        L.polyline([[lat, -180], [lat, 180]], { color: '#1e293b', weight: 1, dashArray: '3,4' }).addTo(group);
+      }
+      for (let lon = -180; lon <= 180; lon += 10) {
+        L.polyline([[-70, lon], [75, lon]], { color: '#1e293b', weight: 1, dashArray: '3,4' }).addTo(group);
+      }
+      L.geoJSON(VECTOR_LANDMASSES, {
+        style: {
+          color: '#42D6A0',
+          weight: 1.2,
+          opacity: 0.55,
+          fillColor: '#1b2636',
+          fillOpacity: 0.92,
+        },
+      }).addTo(group);
+      return group;
+    }
+
+    function switchBasemap(mode) {
+      currentBasemapMode = mode;
+      if (!mapInstance) return;
+      if (baseLayer) mapInstance.removeLayer(baseLayer);
+
+      if (mode === 'osm') {
+        baseLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors',
+        });
+      } else if (mode === 'esri') {
+        baseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri',
+        });
+      } else if (mode === 'custom' && customTileUrl) {
+        baseLayer = L.tileLayer(customTileUrl, { attribution: 'Custom Tile Provider' });
+      } else {
+        if (mode === 'custom' && !customTileUrl) {
+          toast('No Custom Tile URL saved yet. Using Built-in Zero-Key Vector Map.');
+        }
+        baseLayer = buildOfflineVectorLayer();
+      }
+      baseLayer.addTo(mapInstance);
+      if (baseLayer.bringToBack) baseLayer.bringToBack();
+    }
+
+    async function refreshMap() {
+      if (!mapInstance) {
+        mapInstance = L.map('map').setView([22.5, 76.5], 5);
+        switchBasemap(currentBasemapMode);
+        mapLayerGroup = L.layerGroup().addTo(mapInstance);
+      }
+      mapInstance.invalidateSize();
+      mapLayerGroup.clearLayers();
+
+      // Add subtle airport reference markers
+      const navs = await apiFetch('/navpoints');
+      navs.filter(n => n.kind === 'AIRPORT').forEach(a => {
+        L.circleMarker([a.lat, a.lon], { radius: 2.5, color: '#94a3b8', fillColor: '#94a3b8', fillOpacity: 0.7 })
+          .bindTooltip(`${a.code} · ${a.name}`, { direction: 'top' })
+          .addTo(mapLayerGroup);
+      });
+
+      if (!currentFlightId) return;
+      const data = await apiFetch(`/flights/${currentFlightId}/map`);
+      if (data.route_coordinates.length >= 2) {
+        const line = L.polyline(data.route_coordinates, { color: '#42D6A0', weight: 3.5 }).addTo(mapLayerGroup);
+        mapInstance.fitBounds(line.getBounds().pad(0.28));
+      }
+      data.waypoints.forEach(wp => {
+        L.circleMarker([wp.latitude, wp.longitude], { radius: 5.5, color: '#ffffff', fillColor: '#42D6A0', fillOpacity: 1, weight: 2 })
+          .bindPopup(`<b>${wp.waypoint_code}</b><br/>Alt: ${wp.altitude_ft} ft<br/>ETA: ${wp.estimated_time}`)
+          .addTo(mapLayerGroup);
+      });
+      const colorMap = { CRITICAL: '#D1634F', HIGH: '#f97316', MODERATE: '#facc15', LOW: '#42D6A0' };
+      data.notam_overlays.forEach(n => {
+        const activeHit = n.spatial_overlap && n.temporal_overlap && n.status === 'ACTIVE';
+        const c = activeHit ? (colorMap[n.priority] || '#D1634F') : '#64748b';
+        L.circle([n.center_lat, n.center_lon], {
+          radius: (n.radius_nm || 5) * 1852,
+          color: c,
+          fillColor: c,
+          fillOpacity: activeHit ? 0.28 : 0.08,
+          weight: activeHit ? 2.2 : 1,
+        }).bindPopup(`<b>${n.notam_number} (${n.location_code})</b><br/>Priority: ${n.priority}<br/>Category: ${n.category}<br/>${n.explanation || ''}`).addTo(mapLayerGroup);
+      });
+    }
+
+    function setNotamInputMode(mode) {
+      document.getElementById('notam-mode-form').classList.toggle('hidden', mode !== 'form');
+      document.getElementById('notam-mode-raw').classList.toggle('hidden', mode !== 'raw');
+      document.getElementById('mode-btn-form').className = mode === 'form'
+        ? 'px-2.5 py-1 rounded bg-[#42D6A0] text-slate-950 font-semibold'
+        : 'px-2.5 py-1 rounded bg-slate-800 text-slate-300';
+      document.getElementById('mode-btn-raw').className = mode === 'raw'
+        ? 'px-2.5 py-1 rounded bg-[#42D6A0] text-slate-950 font-semibold'
+        : 'px-2.5 py-1 rounded bg-slate-800 text-slate-300';
+    }
+
+    async function saveCustomNotam() {
+      const lowVal = document.getElementById('cn-low').value;
+      const highVal = document.getElementById('cn-high').value;
+      const latVal = document.getElementById('cn-lat').value;
+      const lonVal = document.getElementById('cn-lon').value;
+
+      const payload = {
+        notam_number: document.getElementById('cn-num').value.trim().toUpperCase(),
+        location_code: document.getElementById('cn-loc').value.trim().toUpperCase(),
+        restriction_type: document.getElementById('cn-cat').value,
+        operational_state: document.getElementById('cn-state').value,
+        affected_facility: document.getElementById('cn-fac').value.trim().toUpperCase() || 'GENERAL',
+        radius_nm: Number(document.getElementById('cn-rad').value || 5),
+        lower_altitude_ft: lowVal === '' ? null : Number(lowVal),
+        upper_altitude_ft: highVal === '' ? null : Number(highVal),
+        effective_start: document.getElementById('cn-start').value.trim(),
+        effective_end: document.getElementById('cn-end').value.trim() || null,
+        center_lat: latVal === '' ? null : Number(latVal),
+        center_lon: lonVal === '' ? null : Number(lonVal),
+        description: document.getElementById('cn-desc').value.trim(),
+      };
+      const saved = await apiFetch('/notams/custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      toast(`Custom NOTAM ${saved.notam_number} inserted & monitored flights updated.`);
+      await refreshAll();
+    }
+
+    async function parsePreview() {
+      const raw = document.getElementById('raw-notam-input').value;
+      const res = await apiFetch('/notams/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw_text: raw, save: false }),
+      });
+      const pre = document.getElementById('parse-preview-out');
+      pre.classList.remove('hidden');
+      pre.textContent = JSON.stringify(res, null, 2);
+    }
+
+    async function uploadRawNotam() {
+      const form = new FormData();
+      form.append('raw_text', document.getElementById('raw-notam-input').value);
+      const res = await apiFetch('/notams/upload', { method: 'POST', body: form });
+      toast(`Uploaded ${res.uploaded_count} NOTAM(s). Alerts generated: ${res.alerts_generated}`);
+      await refreshAll();
+    }
+
+    async function ingestFeed() {
+      const res = await apiFetch('/notams/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'AAI_SIMULATED', raw_notams: [] }),
+      });
+      toast(`Ingested ${res.ingested_count} NOTAM(s) from ${res.source}.`);
+      await refreshAll();
+    }
+
+    async function uploadFile(input) {
+      if (!input.files.length) return;
+      const form = new FormData();
+      form.append('file', input.files[0]);
+      const res = await apiFetch('/notams/upload', { method: 'POST', body: form });
+      toast(`File uploaded: ${res.uploaded_count} NOTAM(s)`);
+      await refreshAll();
+    }
+
+    async function loadNotams() {
+      const q = document.getElementById('notam-search').value;
+      const status = document.getElementById('notam-status-filter').value;
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (status) params.set('status', status);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const list = await apiFetch('/notams' + qs);
+      const box = document.getElementById('notam-list');
+      box.innerHTML = list.map(n => `
+        <div onclick="openNotamModal('${n.id}')" class="cursor-pointer p-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 space-y-1 transition">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-white">${n.notam_number} · ${n.location_code}</span>
+            <span class="px-2 py-0.5 rounded bg-[#42D6A0]/15 text-[10px] text-[#42D6A0]">${n.restriction_type} · ${n.status}</span>
+          </div>
+          <p class="text-slate-300">${n.decoded_text || n.description || ''}</p>
+        </div>
+      `).join('') || '<p class="text-slate-500">No NOTAMs in database yet.</p>';
+    }
+
+    async function openNotamModal(id) {
+      const [n, hist] = await Promise.all([apiFetch(`/notams/${id}`), apiFetch(`/notams/${id}/history`)]);
+      document.getElementById('modal-title').textContent = `${n.notam_number} · ${n.location_code} (${n.status})`;
+      document.getElementById('modal-body').innerHTML = `
+        <div class="p-3 rounded bg-slate-950 border border-slate-800">
+          <div class="text-slate-400 mb-1">Plain-English Decoded Explanation</div>
+          <p class="text-slate-200">${n.decoded_text || ''}</p>
+        </div>
+        <div class="p-3 rounded bg-slate-950 border border-slate-800">
+          <div class="text-slate-400 mb-1">Original Raw ICAO NOTAM</div>
+          <pre class="font-mono text-[#42D6A0] whitespace-pre-wrap">${n.raw_text}</pre>
+        </div>
+        <div class="p-3 rounded bg-slate-950 border border-slate-800 space-y-2">
+          <div class="text-slate-400">Version &amp; Lifecycle History (${hist.length})</div>
+          ${hist.map(h => `<div class="p-2 rounded bg-slate-900 border border-slate-800"><strong>v${h.version_number}</strong> · ${h.status} · <span class="text-slate-400">${h.recorded_at}</span><pre class="font-mono text-[11px] text-slate-300 mt-1 whitespace-pre-wrap">${h.raw_text_snapshot}</pre></div>`).join('')}
+        </div>
+      `;
+      document.getElementById('notam-modal').classList.remove('hidden');
+    }
+
+    function closeNotamModal() { document.getElementById('notam-modal').classList.add('hidden'); }
+
+    async function openSettingsModal() {
+      const s = await apiFetch('/settings');
+      document.getElementById('set-llm-provider').value = s.llm_provider;
+      document.getElementById('set-gemini-status').textContent = s.has_gemini_api_key ? `Configured (${s.gemini_api_key_masked})` : 'Not set (using offline templates)';
+      document.getElementById('set-openai-status').textContent = s.has_openai_api_key ? `Configured (${s.openai_api_key_masked})` : 'Not set';
+      document.getElementById('set-map-url').value = s.map_tile_url || '';
+      document.getElementById('settings-modal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() { document.getElementById('settings-modal').classList.add('hidden'); }
+
+    async function saveSettings() {
+      const payload = {
+        llm_provider: document.getElementById('set-llm-provider').value,
+        gemini_api_key: document.getElementById('set-gemini-key').value || null,
+        openai_api_key: document.getElementById('set-openai-key').value || null,
+        map_tile_url: document.getElementById('set-map-url').value,
+      };
+      await apiFetch('/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeSettingsModal();
+      toast('Settings saved to local .env file!');
+      await refreshAll();
+    }
+
+    async function runDedup() {
+      const rels = await apiFetch('/intelligence/deduplicate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      document.getElementById('dedup-list').innerHTML = rels.map(r => `
+        <div class="p-3 rounded-lg bg-slate-900 border border-[#42D6A0]/30 space-y-1">
+          <div class="flex justify-between"><strong class="accent-mint">${r.relationship_type}</strong><span>${r.notam_a_number} ↔ ${r.notam_b_number}</span></div>
+          <p class="text-slate-300">${r.explanation}</p>
+        </div>
+      `).join('') || '<p class="text-slate-500">No duplicate or lifecycle relationships detected.</p>';
+    }
+
+    async function runConflicts() {
+      const confs = await apiFetch('/intelligence/conflicts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      document.getElementById('kpi-conflicts').textContent = confs.length;
+      document.getElementById('conflict-list').innerHTML = confs.map(c => `
+        <div class="p-3 rounded-lg bg-slate-900 border border-[#D1634F]/60 space-y-1">
+          <div class="flex justify-between"><strong class="accent-coral">CONFLICT</strong><span>${c.notam_a_number} vs ${c.notam_b_number}</span></div>
+          <p class="text-slate-300">${c.explanation}</p>
+        </div>
+      `).join('') || '<p class="text-slate-500">No active cross-NOTAM conflicts detected.</p>';
+    }
+
+    async function toggleMonitor(start) {
+      if (!currentFlightId) return toast('Select or create a flight first.');
+      await apiFetch(`/monitor/${start ? 'start' : 'stop'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flight_id: currentFlightId, poll_interval_seconds: 15 }),
+      });
+      toast(start ? 'Continuous monitoring started.' : 'Monitoring stopped.');
+    }
+
+    async function simulateNewNotam() {
+      const res = await apiFetch('/demo/simulate-new-notam', { method: 'POST' });
+      toast(`Simulated ${res.simulated_notam} — ${res.alerts_generated} alert(s) triggered.`);
+      await refreshAll();
+    }
+
+    async function markAlertRead(id) {
+      await apiFetch(`/alerts/${id}/read`, { method: 'POST' });
+      await refreshAll();
+    }
+
+    async function loadAlerts() {
+      const alerts = await apiFetch('/alerts');
+      document.getElementById('alerts-list').innerHTML = alerts.map(a => `
+        <div class="p-3 rounded-lg bg-slate-900 border ${a.is_read ? 'border-slate-800 opacity-70' : 'border-[#D1634F]/60'} flex items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">${priorityBadge(a.severity)}<span class="text-slate-400">${a.alert_type}</span></div>
+            <p class="text-slate-200 mt-1">${a.message}</p>
+          </div>
+          ${a.is_read ? '<span class="text-[10px] text-slate-500">Read</span>' : `<button onclick="markAlertRead('${a.id}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-[#42D6A0] shrink-0">Mark Read</button>`}
+        </div>
+      `).join('') || '<p class="text-slate-500">No monitoring alerts yet.</p>';
+    }
+
+    async function runEvaluation() {
+      const res = await apiFetch('/evaluation/metrics');
+      const m = res.metrics;
+      document.getElementById('eval-metrics').innerHTML = `
+        <div class="grid grid-cols-2 gap-2">
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Dataset Size: <strong class="text-white">${res.dataset_size}</strong> (${res.elapsed_ms} ms)</div>
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Field Extraction: <strong class="accent-mint">${(m.field_extraction_accuracy * 100).toFixed(1)}%</strong></div>
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Category Accuracy: <strong class="accent-mint">${(m.category_classification_accuracy * 100).toFixed(1)}%</strong></div>
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Dedup F1: <strong class="accent-mint">${(m.dedup_f1 * 100).toFixed(1)}%</strong></div>
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Conflict Precision: <strong class="accent-coral">${(m.conflict_precision * 100).toFixed(1)}%</strong></div>
+          <div class="p-2 rounded bg-slate-900 border border-slate-800">Conflict Recall: <strong class="accent-coral">${(m.conflict_recall * 100).toFixed(1)}%</strong></div>
+        </div>
+      `;
+    }
+
+    function connectWebSocket() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws/alerts`);
+      const badge = document.getElementById('ws-badge');
+      ws.onopen = () => {
+        badge.textContent = 'WS: Live';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-[#42D6A0]/15 text-[#42D6A0] border border-[#42D6A0]/50';
+      };
+      ws.onmessage = () => refreshAll();
+      ws.onclose = () => {
+        badge.textContent = 'WS: Reconnecting';
+        setTimeout(connectWebSocket, 3000);
+      };
+    }
+
+    loadPresets();
+    refreshAll();
+    connectWebSocket();
+  </script>
+</body>
+</html>
